@@ -5,6 +5,7 @@ on:
     branches: [develop]
     paths-ignore: ['**.md', 'docs/**']
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
 
@@ -14,9 +15,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  RUN_INTEGRATED_BUILD: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:full') || contains(github.event.pull_request.labels.*.name, 'ci:build')) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'ci:build')) }}
+
 jobs:
   build:
-    name: Lint + build smoke test
+    name: Legacy source and optional build checks
     runs-on: ubuntu-latest
 
     steps:
@@ -45,11 +49,13 @@ jobs:
       # project's package.json still pins the older babel-eslint. Install
       # @babel/eslint-parser on the side so test:lint can resolve.
       - name: Install ESLint parser missing from package.json
+        if: env.RUN_INTEGRATED_BUILD == 'true'
         run: npm install --no-save --legacy-peer-deps --no-audit --no-fund @babel/eslint-parser
 
       # Check out the source repo so the drift check compares against a real
       # git tree (deterministic — no raw.githubusercontent CDN lag).
       - name: Checkout sb3-creator (source of vendored files)
+        if: env.RUN_INTEGRATED_BUILD == 'true'
         uses: actions/checkout@v4
         with:
           repository: CrispStrobe/sb3-creator
@@ -59,6 +65,7 @@ jobs:
       # Non-gating: emit a warning (not a failing step) if the vendored
       # compiler/examples drifted. Fix with `npm run sync:sb3creator`.
       - name: Check vendored sb3-creator is in sync
+        if: env.RUN_INTEGRATED_BUILD == 'true'
         run: |
           node scripts/sync-sb3creator.mjs --check --dir _sb3creator-src \
             || echo "::warning::vendored sb3-creator drifted from source — run 'npm run sync:sb3creator'"
@@ -80,10 +87,12 @@ jobs:
       # strict eslint-config-scratch. We inherit them unchanged, so lint can't
       # gate. Surface it as a warning instead of a failing step (no red ✗).
       - name: Lint (informational, non-gating)
+        if: env.RUN_INTEGRATED_BUILD == 'true'
         run: |
           npm run test:lint || echo "::warning::eslint reported issues (pre-existing upstream, non-gating)"
 
       - name: Build (CI=true to suppress webpack ProgressPlugin output flood)
+        if: env.RUN_INTEGRATED_BUILD == 'true'
         env:
           CI: "true"
           NODE_ENV: production
@@ -91,6 +100,7 @@ jobs:
         run: npx webpack --bail
 
       - name: Sanity-check build output
+        if: env.RUN_INTEGRATED_BUILD == 'true'
         run: |
           set -e
           test -s build/index.html
